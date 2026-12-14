@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>壓載水與穩度管理 Ballast &amp; Stability — 自由液面效應與 IMO 穩度衡準</title>
+<style>
+:root{--bg:#07131f;--card:#0d2033;--card2:#10283f;--ink:#e8f2fa;--mut:#93aec4;--acc:#ffb454;--acc2:#39c2d7;--bad:#ff6b6b;--good:#51d88a;--line:#1d3a54}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#050e18,#0a1c2e);color:var(--ink);font-family:"PingFang TC","Microsoft JhengHei",system-ui,sans-serif;line-height:1.55}
+header{padding:22px 16px 6px;max-width:1180px;margin:auto}
+h1{margin:0;font-size:clamp(22px,4.5vw,34px)}h1 .en{color:var(--acc2);font-size:.62em;display:block;letter-spacing:.14em;text-transform:uppercase}
+.sub{color:var(--mut);max-width:900px;margin:8px 0 0}
+main{max-width:1180px;margin:auto;padding:14px 16px 30px;display:grid;gap:14px}
+.grid{display:grid;gap:14px}@media(min-width:900px){.grid{grid-template-columns:1fr 1.25fr}.grid2{grid-template-columns:1.3fr 1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.card h2{margin:0 0 10px;font-size:17px;color:var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#081a2b;border-radius:10px;border:1px solid var(--line)}
+.ctl{display:grid;grid-template-columns:150px 1fr 72px;align-items:center;gap:8px;margin:6px 0;font-size:13.5px}
+.ctl output{text-align:right;color:var(--acc2);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+button{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 12px;cursor:pointer;font-size:13.5px}
+button:hover{border-color:var(--acc)}button.on{background:var(--acc);color:#221503;font-weight:700}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:9px}
+.kpi{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.kpi b{display:block;font-size:18px;color:var(--acc2);font-variant-numeric:tabular-nums}.kpi span{font-size:12px;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}
+.pass{color:var(--good);font-weight:700}.fail{color:var(--bad);font-weight:700}
+.note{color:var(--mut);font-size:13px}
+footer{max-width:1180px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:12.5px}
+</style>
+</head>
+<body>
+<header>
+<h1><span class="en">Ballast &amp; Stability · IMO Intact Stability</span>壓載水與穩度管理</h1>
+<p class="sub">調整各壓載艙液位與貨物裝載，即時計算排水量、吃水、KG、自由液面修正（FSC=Σρ·i/Δ，i=l·b³/12）、流體 GM、縱傾與橫傾；GZ 曲線由箱型船體橫剖面多邊形裁剪（等排水量水線）逐角求浮心而得，並依 IMO《完整穩度章程》一般衡準逐項檢核。下方模擬壓載水交換的兩種作業順序——逐艙序貫 vs 全艙同時——看中間狀態的 GM 低谷。</p>
+</header>
+<main>
+<div class="grid">
+<section class="card">
+<h2>裝載情境</h2>
+<div class="btns">
+<button data-preset="loaded">滿載出港</button>
+<button data-preset="ballast">壓載航行</button>
+<button data-preset="highkg">高重心甲板貨</button>
+<button data-preset="mid">交換中途（半艙）</button>
+</div>
+<div class="ctl"><label for="cargo">貨物重量</label><input id="cargo" type="range" min="0" max="22000" step="250" value="15000"><output id="cargoV"></output></div>
+<div class="ctl"><label for="cargoKG">貨物重心高 KG<sub>c</sub></label><input id="cargoKG" type="range" min="3" max="13" step="0.25" value="8.5"><output id="cargoKGV"></output></div>
+<div class="ctl"><label for="downflood">浸水角 θ<sub>f</sub></label><input id="downflood" type="range" min="20" max="60" step="1" value="45"><output id="downfloodV"></output></div>
+<h2 style="margin-top:16px">壓載艙液位（%）</h2>
+<div id="tanks"></div>
+<div class="btns">
+<button id="btnFull">全部壓滿（壓實）</button>
+<button id="btnEmpty">全部排空</button>
+<button id="btnHalf">全部半艙</button>
+</div>
+<p class="note">關鍵觀念：艙櫃「壓實（100%）」或「排空（0%）」時無自由液面；只要部分裝載，矩形艙的自由液面慣性矩 i=l·b³/12 與液深無關，FSM=ρi 全額計入——半艙與九成滿的穩度損失相同。</p>
+</section>
+<section class="card">
+<h2>穩度總覽</h2>
+<div class="kpis">
+<div class="kpi"><b id="kDisp">–</b><span>排水量 Δ (t)</span></div>
+<div class="kpi"><b id="kDraft">–</b><span>平均吃水 (m)</span></div>
+<div class="kpi"><b id="kKG">–</b><span>KG (m)</span></div>
+<div class="kpi"><b id="kKM">–</b><span>KM (m)</span></div>
+<div class="kpi"><b id="kFSC">–</b><span>自由液面修正 (m)</span></div>
+<div class="kpi"><b id="kGM">–</b><span>流體 GM (m)</span></div>
+<div class="kpi"><b id="kTrim">–</b><span>縱傾 艏/艉吃水 (m)</span></div>
+<div class="kpi"><b id="kHeel">–</b><span>橫傾角 (°)</span></div>
+</div>
+<h2 style="margin-top:16px">IMO 完整穩度衡準逐項檢核</h2>
+<table><thead><tr><th>衡準項目</th><th>計算值</th><th>要求</th><th>餘裕</th><th>判定</th></tr></thead>
+<tbody id="imoBody"></tbody></table>
+<p class="note" id="imoSummary"></p>
+<canvas id="section" width="760" height="300" aria-label="船體橫剖面與水線"></canvas>
+</section>
+</div>
+<div class="grid grid2">
+<section class="card">
+<h2>GZ 復原力臂曲線</h2>
+<canvas id="gz" width="820" height="430" aria-label="GZ 曲線"></canvas>
+<p class="note" id="gzNote"></p>
+</section>
+<section class="card">
+<h2>壓載水交換：作業順序對穩度的影響</h2>
+<canvas id="seq" width="640" height="430" aria-label="交換過程 GM 變化"></canvas>
+<p class="note" id="seqNote"></p>
+</section>
+</div>
+</main>
+<footer>
+<p><strong>免責聲明 Disclaimer：</strong>本網站為非營利教育用途之教學模擬。船體採箱型（barge）近似：等排水量水線下以矩形橫剖面多邊形裁剪求浮心，未含船型係數、艉艏線型、甲板上建築與液艙形狀變化；衡準數值引自 IMO 2008 IS Code 一般衡準（A.749(18) 經 MSC.267(85)），僅供教學對照，不構成任何船舶穩度計算、裝載手冊或作業決策依據。Approximations are illustrative teaching models only.</p>
+</footer>
+<script>
+'use strict';
+const D2R=Math.PI/180,RHO=1.025; /* t/m^3 */
+const VESSEL={L:150,B:22,depth:14,lightship:8500,lightshipKG:8.2,lightshipLCG:-2,
+  stores:800,storesKG:4,storesLCG:10};
+/* tanks: cap t, x from midship (+fwd), y from centreline (+stbd), zBot, height, l,b for FSM */
+const TANKS=[
+ {id:'FP', name:'艏尖艙 FP',      cap:900, x:62, y:0,  zBot:1.0, height:6,   l:14,b:10},
+ {id:'DB1P',name:'雙層底 1 左',   cap:1100,x:35, y:-5, zBot:0.2, height:2.2, l:20,b:9},
+ {id:'DB1S',name:'雙層底 1 右',   cap:1100,x:35, y:5,  zBot:0.2, height:2.2, l:20,b:9},
+ {id:'DB2P',name:'雙層底 2 左',   cap:1200,x:5,  y:-5, zBot:0.2, height:2.2, l:22,b:9},
+ {id:'DB2S',name:'雙層底 2 右',   cap:1200,x:5,  y:5,  zBot:0.2, height:2.2, l:22,b:9},
+ {id:'DB3P',name:'雙層底 3 左',   cap:1100,x:-28,y:-5, zBot:0.2, height:2.2, l:20,b:9},
+ {id:'DB3S',name:'雙層底 3 右',   cap:1100,x:-28,y:5,  zBot:0.2, height:2.2, l:20,b:9},
+ {id:'AP', name:'艉尖艙 AP',      cap:700, x:-62,y:0,  zBot:1.0, height:5,   l:12,b:9}
+];
+/* free-surface moment of one tank (t·m): rho*l*b^3/12 when slack, else 0 */
+function freeSurfaceMoment(tank,fill){
+  if(fill<=0.001||fill>=0.999)return 0;
+  return RHO*tank.l*Math.pow(tank.b,3)/12;
+}
+/* --- box-section hydrostatics: submerged polygon centroid at heel theta ---
+   Ship coords y in [-B/2,B/2], z in [0,depth]. Waterline z = c + y tan(theta).
+   Solve c for submerged area = B*draft by bisection, clip polygon. */
+function clipBelow(poly,tanT,c){
+  const out=[];
+  for(let i=0;i<poly.length;i++){
+    const p=poly[i],q=poly[(i+1)%poly.length];
+    const fp=p[1]-tanT*p[0]-c, fq=q[1]-tanT*q[0]-c;
+    if(fp<=0)out.push(p);
+    if((fp<0&&fq>0)||(fp>0&&fq<0)){
+      const t=fp/(fp-fq);
+      out.push([p[0]+t*(q[0]-p[0]),p[1]+t*(q[1]-p[1])]);
+    }
+  }
+  return out;
+}
+function polyAreaCentroid(poly){
+  let A=0,cx=0,cy=0;
+  for(let i=0;i<poly.length;i++){
+    const p=poly[i],q=poly[(i+1)%poly.length];
+    const cr=p[0]*q[1]-q[0]*p[1];
+    A+=cr;cx+=(p[0]+q[0])*cr;cy+=(p[1]+q[1])*cr;
+  }
+  A*=0.5;
+  if(Math.abs(A)<1e-12)return {area:0,y:0,z:0};
+  return {area:Math.abs(A),y:cx/(6*A),z:cy/(6*A)};
+}
+function submergedCentroid(thetaDeg,draft,B,depth){
+  const tanT=Math.tan(thetaDeg*D2R);
+  const rect=[[-B/2,0],[B/2,0],[B/2,depth],[-B/2,depth]];
+  const target=B*Math.min(draft,depth);
+  let lo=-Math.abs(tanT)*B-1,hi=depth+Math.abs(tanT)*B+1;
+  for(let i=0;i<80;i++){
+    const mid=0.5*(lo+hi);
+    const a=polyAreaCentroid(clipBelow(rect,tanT,mid)).area;
+    if(a<target)lo=mid;else hi=mid;
+  }
+  return polyAreaCentroid(clipBelow(rect,tanT,0.5*(lo+hi)));
+}
+/* righting arm with virtual KG rise included by caller via kgEff */
+function gzAt(thetaDeg,draft,kgEff,B,depth){
+  if(thetaDeg===0)return 0;
+  const c=submergedCentroid(thetaDeg,draft,B,depth);
+  const t=thetaDeg*D2R;
+  return c.y*Math.cos(t)+(c.z-kgEff)*Math.sin(t);
+}
+function integrateGZ(draft,kgEff,B,depth,fromDeg,toDeg){
+  if(toDeg<=fromDeg)return 0;
+  const step=0.25;let sum=0,prev=gzAt(fromDeg,draft,kgEff,B,depth);
+  for(let a=fromDeg+step;a<=toDeg+1e-9;a+=step){
+    const v=gzAt(a,draft,kgEff,B,depth);
+    sum+=0.5*(prev+v)*step*D2R;prev=v;
+  }
+  return sum; /* m·rad */
+}
+/* --- main stability computation ---
+   input:{fills:[0..1 per tank],cargo,cargoKG,downfloodDeg} */
+function computeStability(input,opts){
+  opts=opts||{};
+  const V=VESSEL;
+  let disp=V.lightship+V.stores+input.cargo;
+  let mz=V.lightship*V.lightshipKG+V.stores*V.storesKG+input.cargo*input.cargoKG;
+  let mx=V.lightship*V.lightshipLCG+V.stores*V.storesLCG; /* cargo LCG assumed 0 */
+  let my=0,fsm=0,ballast=0;
+  const tankRows=TANKS.map((t,i)=>{
+    const fill=Math.max(0,Math.min(1,input.fills[i]||0));
+    const w=fill*t.cap, zc=t.zBot+fill*t.height/2;
+    const f=freeSurfaceMoment(t,fill);
+    disp+=w;mz+=w*zc;mx+=w*t.x;my+=w*t.y;fsm+=f;ballast+=w;
+    return {id:t.id,fill,weight:w,zc,fsm:f};
+  });
+  const vol=disp/RHO;
+  const draft=vol/(V.L*V.B);
+  const KB=draft/2;
+  const BM=(V.L*Math.pow(V.B,3)/12)/vol;
+  const KM=KB+BM;
+  const KG=mz/disp, LCG=mx/disp, TCG=my/disp;
+  const FSC=fsm/disp;
+  const gmSolid=KM-KG, gm=gmSolid-FSC;
+  const BML=(V.B*Math.pow(V.L,3)/12)/vol;
+  const gmL=KB+BML-KG;
+  const tanTrim=LCG/gmL; /* LCB=0 for box */
+  const draftF=draft+(V.L/2)*tanTrim, draftA=draft-(V.L/2)*tanTrim;
+  const kgEff=KG+FSC;
+  /* equilibrium heel: root of GZ(theta) = TCG*cos(theta) (heeling arm), signed scan */
+  let heelDeg=0;
+  if(Math.abs(TCG)>1e-9&&!opts.light){
+    const sgn=Math.sign(TCG),f=a=>sgn*gzAt(sgn*a,draft,kgEff,V.B,V.depth)-Math.abs(TCG)*Math.cos(a*D2R);
+    let prevA=0,prevF=f(0);heelDeg=sgn*70;
+    for(let a=1;a<=70;a++){
+      const fv=f(a);
+      if(prevF<0&&fv>=0){
+        let lo=prevA,hi=a;
+        for(let i=0;i<50;i++){const mid=0.5*(lo+hi);if(f(mid)<0)lo=mid;else hi=mid;}
+        heelDeg=sgn*0.5*(lo+hi);break;
+      }
+      prevA=a;prevF=fv;
+    }
+  }else if(Math.abs(TCG)>1e-9){
+    heelDeg=gm>0.005?Math.atan(TCG/gm)/D2R:Math.sign(TCG)*45;
+  }
+  const thetaF=input.downfloodDeg==null?45:input.downfloodDeg;
+  if(opts.light){
+    return {disp,ballast,vol,draft,KB,BM,KM,KG,LCG,TCG,FSC,fsm,gmSolid,gm,gmL,
+      tanTrim,draftF,draftA,heelDeg,kgEff,curve:[],metrics:null,tankRows,thetaF};
+  }
+  const curve=[];
+  for(let a=0;a<=90;a+=1)curve.push({deg:a,gz:gzAt(a,draft,kgEff,V.B,V.depth)});
+  let maxGZ=-1e9,angleMax=0,vanishing=null;
+  for(const p of curve){
+    if(p.gz>maxGZ){maxGZ=p.gz;angleMax=p.deg;}
+    if(vanishing===null&&p.deg>angleMax&&p.gz<=0)vanishing=p.deg;
+  }
+  const metrics={
+    gm, area030:integrateGZ(draft,kgEff,V.B,V.depth,0,Math.min(30,thetaF)),
+    area040:integrateGZ(draft,kgEff,V.B,V.depth,0,Math.min(40,thetaF)),
+    area3040:integrateGZ(draft,kgEff,V.B,V.depth,30,Math.min(40,thetaF)),
+    gz30:gzAt(30,draft,kgEff,V.B,V.depth), angleMax, maxGZ, vanishing
+  };
+  return {disp,ballast,vol,draft,KB,BM,KM,KG,LCG,TCG,FSC,fsm,gmSolid,gm,gmL,
+    tanTrim,draftF,draftA,heelDeg,kgEff,curve,metrics,tankRows,thetaF};
+}
+/* IMO 2008 IS Code general criteria */
+function imoCheck(m){
+  const items=[
+    {name:'初穩度高 GM（自由液面修正後）',value:m.gm,limit:0.15,unit:'m'},
+    {name:'GZ 曲線下面積 0°–30°',value:m.area030,limit:0.055,unit:'m·rad'},
+    {name:'GZ 曲線下面積 0°–40°（或浸水角）',value:m.area040,limit:0.09,unit:'m·rad'},
+    {name:'GZ 曲線下面積 30°–40°（或浸水角）',value:m.area3040,limit:0.03,unit:'m·rad'},
+    {name:'復原力臂 GZ（30°）',value:m.gz30,limit:0.20,unit:'m'},
+    {name:'最大 GZ 出現角度',value:m.angleMax,limit:25,unit:'°'}
+  ];
+  items.forEach(it=>{it.pass=it.value>=it.limit;it.margin=it.value-it.limit;});
+  return {items,allPass:items.every(i=>i.pass)};
+}
+/* ballast-water exchange sequence: all tanks full -> empty -> full.
+   mode 'sequential': one tank at a time; 'simultaneous': all together. */
+function runSequence(mode,base){
+  const steps=48,series=[];
+  for(let s=0;s<=steps;s++){
+    const t=s/steps;
+    const fills=TANKS.map((tk,i)=>{
+      let u;
+      if(mode==='sequential'){
+        const w0=i/TANKS.length,w1=(i+1)/TANKS.length;
+        u=t<=w0?0:(t>=w1?1:(t-w0)/(w1-w0));
+      }else u=t;
+      return u<0.5?1-2*u:2*u-1;
+    });
+    const r=computeStability({fills,cargo:base.cargo,cargoKG:base.cargoKG,downfloodDeg:base.downfloodDeg},{light:true});
+    series.push({t,gm:r.gm,fsc:r.FSC,disp:r.disp,fills});
+  }
+  const minGM=Math.min.apply(null,series.map(p=>p.gm));
+  return {series,minGM,violations:series.filter(p=>p.gm<0.15).length};
+}
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const state={result:null,seq:null};
+const tankBox=$('tanks');
+TANKS.forEach((t,i)=>{
+  const row=document.createElement('div');row.className='ctl';
+  row.innerHTML='<label for="tank'+i+'">'+t.name+' ('+t.cap+'t)</label>'+
+    '<input id="tank'+i+'" type="range" min="0" max="100" step="1" value="25">'+
+    '<output id="tankV'+i+'"></output>';
+  tankBox.appendChild(row);
+});
+function readInput(){
+  const fills=TANKS.map((t,i)=>{const v=+$('tank'+i).value;$('tankV'+i).textContent=v+'%';return v/100;});
+  $('cargoV').textContent=$('cargo').value+' t';
+  $('cargoKGV').textContent=(+$('cargoKG').value).toFixed(2)+' m';
+  $('downfloodV').textContent=$('downflood').value+'°';
+  return {fills,cargo:+$('cargo').value,cargoKG:+$('cargoKG').value,downfloodDeg:+$('downflood').value};
+}
+function drawGZ(r){
+  const cv=$('gz');if(!cv||!cv.getContext)return;const ctx=cv.getContext('2d');if(!ctx)return;
+  const W=cv.width,H=cv.height,padL=52,padR=18,padT=22,padB=38;
+  ctx.clearRect(0,0,W,H);
+  const maxY=Math.max(0.4,r.metrics.maxGZ*1.15),minY=Math.min(-0.1,Math.min.apply(null,r.curve.map(p=>p.gz))*1.1);
+  const X=a=>padL+(W-padL-padR)*a/90, Y=v=>padT+(H-padT-padB)*(maxY-v)/(maxY-minY);
+  ctx.strokeStyle='rgba(80,140,190,.3)';ctx.fillStyle='#93aec4';ctx.font='12px sans-serif';
+  for(let a=0;a<=90;a+=10){ctx.beginPath();ctx.moveTo(X(a),padT);ctx.lineTo(X(a),H-padB);ctx.stroke();ctx.fillText(a+'°',X(a)-8,H-padB+18);}
+  ctx.strokeStyle='#93aec4';ctx.beginPath();ctx.moveTo(padL,Y(0));ctx.lineTo(W-padR,Y(0));ctx.stroke();
+  /* area shading 0-40 */
+  ctx.fillStyle='rgba(57,194,215,.20)';ctx.beginPath();ctx.moveTo(X(0),Y(0));
+  r.curve.filter(p=>p.deg<=40).forEach(p=>ctx.lineTo(X(p.deg),Y(Math.max(0,p.gz))));
+  ctx.lineTo(X(40),Y(0));ctx.closePath();ctx.fill();
+  /* downflooding + criteria markers */
+  ctx.strokeStyle='#ff6b6b';ctx.setLineDash([5,4]);
+  ctx.beginPath();ctx.moveTo(X(r.thetaF),padT);ctx.lineTo(X(r.thetaF),H-padB);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(padL,Y(0.2));ctx.lineTo(X(40),Y(0.2));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#ff6b6b';ctx.fillText('浸水角 θf',X(r.thetaF)+4,padT+12);
+  ctx.fillText('GZ=0.20 m',padL+4,Y(0.2)-5);
+  /* curve */
+  ctx.strokeStyle='#ffb454';ctx.lineWidth=2.5;ctx.beginPath();
+  r.curve.forEach((p,i)=>{i?ctx.lineTo(X(p.deg),Y(p.gz)):ctx.moveTo(X(p.deg),Y(p.gz));});ctx.stroke();ctx.lineWidth=1;
+  ctx.fillStyle='#51d88a';ctx.beginPath();ctx.arc(X(r.metrics.angleMax),Y(r.metrics.maxGZ),4.5,0,7);ctx.fill();
+  ctx.fillText('GZmax '+r.metrics.maxGZ.toFixed(2)+' m @ '+r.metrics.angleMax+'°',X(r.metrics.angleMax)+8,Y(r.metrics.maxGZ)-6);
+  ctx.fillStyle='#93aec4';ctx.fillText('GZ (m)',8,padT);
+  $('gzNote').textContent='消失角（GZ 歸零）≈ '+(r.metrics.vanishing===null?'>90':r.metrics.vanishing)+'°；甲板浸水角 ≈ '+(Math.atan2(2*(VESSEL.depth-r.draft),VESSEL.B)/D2R).toFixed(1)+'°（箱型近似）。陰影為 0°–40° 面積，衡準要求 ≥0.090 m·rad，現值 '+r.metrics.area040.toFixed(3)+' m·rad。';
+}
+function drawSection(r){
+  const cv=$('section');if(!cv||!cv.getContext)return;const ctx=cv.getContext('2d');if(!ctx)return;
+  const W=cv.width,H=cv.height,cx=W/2,base=H-46,scale=15;
+  ctx.clearRect(0,0,W,H);
+  const heel=Math.max(-20,Math.min(20,r.heelDeg))*D2R;
+  /* water */
+  ctx.fillStyle='rgba(57,194,215,.16)';
+  ctx.fillRect(0,base-r.draft*scale,W,r.draft*scale);
+  ctx.strokeStyle='#39c2d7';ctx.beginPath();ctx.moveTo(0,base-r.draft*scale);ctx.lineTo(W,base-r.draft*scale);ctx.stroke();
+  ctx.fillStyle='#93aec4';ctx.font='12px sans-serif';ctx.fillText('水線 吃水 '+r.draft.toFixed(2)+' m',10,base-r.draft*scale-6);
+  /* hull heeled */
+  ctx.save();ctx.translate(cx,base-r.draft*scale);ctx.rotate(heel);
+  ctx.strokeStyle='#ffb454';ctx.lineWidth=2.5;ctx.fillStyle='rgba(23,58,87,.85)';
+  const bw=VESSEL.B*scale,bd=VESSEL.depth*scale;
+  ctx.beginPath();ctx.rect(-bw/2,-(bd-r.draft*scale),bw,bd);ctx.fill();ctx.stroke();
+  /* DB tanks schematic */
+  ctx.fillStyle='rgba(57,194,215,.55)';
+  const dbFills=[r.tankRows[1].fill,r.tankRows[2].fill];
+  ctx.fillRect(-bw/2+4,(r.draft-0.2)*scale-2.2*scale*dbFills[0],bw/2-8,2.2*scale*dbFills[0]);
+  ctx.fillRect(4,(r.draft-0.2)*scale-2.2*scale*dbFills[1],bw/2-8,2.2*scale*dbFills[1]);
+  /* G and B */
+  const gy=(r.draft-r.kgEff)*scale;
+  ctx.fillStyle='#ff6b6b';ctx.beginPath();ctx.arc(0,gy,5,0,7);ctx.fill();
+  ctx.fillText('G（修正後）',8,gy+4);
+  ctx.fillStyle='#51d88a';ctx.beginPath();ctx.arc(0,(r.draft-r.KB)*scale,5,0,7);ctx.fill();
+  ctx.fillText('B',8,(r.draft-r.KB)*scale+4);
+  ctx.restore();
+}
+function drawSeq(input){
+  const seqS=runSequence('sequential',input),seqA=runSequence('simultaneous',input);
+  state.seq={sequential:seqS,simultaneous:seqA};
+  const cv=$('seq');if(!cv||!cv.getContext)return;const ctx=cv.getContext('2d');if(!ctx)return;
+  const W=cv.width,H=cv.height,padL=46,padR=16,padT=24,padB=36;
+  ctx.clearRect(0,0,W,H);
+  const all=seqS.series.concat(seqA.series).map(p=>p.gm);
+  const maxY=Math.max.apply(null,all)*1.1,minY=Math.min(0,Math.min.apply(null,all)*1.15);
+  const X=t=>padL+(W-padL-padR)*t, Y=v=>padT+(H-padT-padB)*(maxY-v)/(maxY-minY);
+  ctx.strokeStyle='rgba(80,140,190,.3)';ctx.fillStyle='#93aec4';ctx.font='12px sans-serif';
+  ctx.beginPath();ctx.moveTo(padL,Y(0));ctx.lineTo(W-padR,Y(0));ctx.stroke();
+  ctx.strokeStyle='#ff6b6b';ctx.setLineDash([5,4]);
+  ctx.beginPath();ctx.moveTo(padL,Y(0.15));ctx.lineTo(W-padR,Y(0.15));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#ff6b6b';ctx.fillText('GM 下限 0.15 m',padL+4,Y(0.15)-5);
+  function plot(seq,color,label,ly){
+    ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.beginPath();
+    seq.series.forEach((p,i)=>{i?ctx.lineTo(X(p.t),Y(p.gm)):ctx.moveTo(X(p.t),Y(p.gm));});ctx.stroke();ctx.lineWidth=1;
+    ctx.fillStyle=color;ctx.fillText(label,padL+6,ly);
+  }
+  plot(seqS,'#51d88a','逐艙序貫（一次一艙） min GM = '+seqS.minGM.toFixed(2)+' m',padT+4);
+  plot(seqA,'#ffb454','全艙同時（全部半艙） min GM = '+seqA.minGM.toFixed(2)+' m',padT+22);
+  ctx.fillStyle='#93aec4';ctx.fillText('交換進度 →',W-110,H-12);
+  ctx.fillText('GM (m)',6,padT);
+  $('seqNote').textContent='以目前貨物裝載、全艙壓滿為起點做壓載水交換（排空再壓滿）：序貫法任一時刻至多一艙有自由液面，GM 低谷 '+seqS.minGM.toFixed(2)+' m；同時法全部艙櫃同時半艙，FSM 全額疊加，低谷 '+seqA.minGM.toFixed(2)+' m'+(seqA.violations?'，且有 '+seqA.violations+' 個取樣點低於 0.15 m 下限':'')+'。這正是壓載水管理計畫要求序貫交換的原因。';
+}
+function update(){
+  const input=readInput();
+  const r=computeStability(input);state.result=r;state.input=input;
+  $('kDisp').textContent=r.disp.toFixed(0);
+  $('kDraft').textContent=r.draft.toFixed(2);
+  $('kKG').textContent=r.KG.toFixed(2);
+  $('kKM').textContent=r.KM.toFixed(2);
+  $('kFSC').textContent=r.FSC.toFixed(3);
+  $('kGM').innerHTML='<span class="'+(r.gm>=0.15?'pass':'fail')+'">'+r.gm.toFixed(2)+'</span>';
+  $('kTrim').textContent=r.draftF.toFixed(2)+' / '+r.draftA.toFixed(2);
+  $('kHeel').textContent=r.heelDeg.toFixed(2);
+  const chk=imoCheck(r.metrics);
+  $('imoBody').innerHTML=chk.items.map(it=>'<tr><td>'+it.name+'</td><td>'+it.value.toFixed(it.unit==='°'?0:3)+' '+it.unit+'</td><td>≥ '+it.limit+' '+it.unit+'</td><td>'+(it.margin>=0?'+':'')+it.margin.toFixed(it.unit==='°'?0:3)+'</td><td class="'+(it.pass?'pass':'fail')+'">'+(it.pass?'✓ 合格':'✗ 不合格')+'</td></tr>').join('');
+  $('imoSummary').innerHTML=chk.allPass
+    ?'<span class="pass">全部衡準合格。</span>壓載量 '+r.ballast.toFixed(0)+' t，ΣFSM = '+r.fsm.toFixed(0)+' t·m，實體 GM = '+r.gmSolid.toFixed(2)+' m，扣除自由液面修正後流體 GM = '+r.gm.toFixed(2)+' m。'
+    :'<span class="fail">有衡準不合格</span>——增加低位壓載、降低貨物重心，或把半艙壓實／排空以消除自由液面。ΣFSM = '+r.fsm.toFixed(0)+' t·m。';
+  drawGZ(r);drawSection(r);drawSeq(input);
+}
+function setTanks(pct){TANKS.forEach((t,i)=>{$('tank'+i).value=typeof pct==='function'?pct(i):pct;});}
+const PRESETS={
+  loaded:{cargo:15000,cargoKG:8.5,fills:[10,25,25,25,25,25,25,10]},
+  ballast:{cargo:0,cargoKG:8.5,fills:[95,100,100,100,100,100,100,95]},
+  highkg:{cargo:18000,cargoKG:12,fills:[0,0,0,0,0,0,0,0]},
+  mid:{cargo:8000,cargoKG:8.5,fills:[50,50,50,50,50,50,50,50]}
+};
+document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{
+  const p=PRESETS[b.dataset.preset];
+  $('cargo').value=p.cargo;$('cargoKG').value=p.cargoKG;
+  setTanks(i=>p.fills[i]);update();
+}));
+$('btnFull').addEventListener('click',()=>{setTanks(100);update();});
+$('btnEmpty').addEventListener('click',()=>{setTanks(0);update();});
+$('btnHalf').addEventListener('click',()=>{setTanks(50);update();});
+['cargo','cargoKG','downflood'].concat(TANKS.map((t,i)=>'tank'+i)).forEach(id=>{
+  $(id).addEventListener('input',update);
+});
+update();
+window.__app={computeStability,imoCheck,runSequence,freeSurfaceMoment,gzAt,integrateGZ,
+  submergedCentroid,clipBelow,polyAreaCentroid,TANKS,VESSEL,RHO,state,PRESETS};
+</script>
+</body>
+</html>
